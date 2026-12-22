@@ -12,46 +12,32 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
       - name: Download original Tango APK
         run: |
           set -euo pipefail
           curl -fL --retry 3 --retry-delay 2 "https://github.com/denarelys-lgtm/Parchesito/releases/download/tango-original/tango.apk" -o tango.apk
           echo "39d41efaab11589d7c51636d68bb9f1d0b6bc0ebc8e1ea3bceb1b398ef3e41b6  tango.apk" | sha256sum -c
-      - name: Extract DEX identifiers
+      - name: Extract camera and effects identifiers from DEX
         run: |
           set -euo pipefail
           mkdir -p dex report
           unzip -j tango.apk 'classes*.dex' -d dex
           for f in dex/*.dex; do
-            strings "$f"
-          done | grep -iE 'BanubaExternalEffectsFacade|TangoVideoProcessor|BanubaCamera|BanubaPlayer|blurStrength|setBlurEnabled|applyExternalEffect|applyNativeEffect|background.*blur' | sort -u > report/dex-identifiers.txt || true
-          echo "=== DEX IDENTIFIERS ==="
+            strings -n 4 "$f"
+          done | sort -u > report/all-dex-strings.txt
+          grep -iE 'Banuba|TangoVideoProcessor|Camera|VideoProcessor|ExternalEffects|blur|bokeh|background|segmentation|beauty|effect' report/all-dex-strings.txt > report/camera-api.txt || true
+          grep -iE 'BanubaExternalEffectsFacade|TangoVideoProcessor|BanubaCamera|BanubaPlayer|blurStrength|setBlurEnabled|applyExternalEffect|applyNativeEffect|background.*blur' report/all-dex-strings.txt > report/dex-identifiers.txt || true
+          echo "=== MATCH COUNTS ==="
+          wc -l report/all-dex-strings.txt report/camera-api.txt report/dex-identifiers.txt
+          echo "=== TARGETED IDENTIFIERS ==="
           cat report/dex-identifiers.txt
-      - name: Decompile APK with bounded memory
-        env:
-          JAVA_OPTS: -Xms512m -Xmx5g
-        run: |
-          set -euo pipefail
-          curl -fL --retry 3 https://github.com/skylot/jadx/releases/download/v1.5.2/jadx-1.5.2.zip -o jadx.zip
-          unzip -q jadx.zip -d jadx
-          chmod +x jadx/bin/jadx
-          jadx/bin/jadx --no-res --no-debug-info --threads-count 2 --show-bad-code -d decompiled tango.apk
-          grep -RIlE 'BanubaExternalEffectsFacade|TangoVideoProcessor|BanubaCamera|BanubaPlayer' decompiled/sources > report/files.txt || true
-          grep -RInE 'BanubaExternalEffectsFacade|TangoVideoProcessor|BanubaCamera|setBlurEnabled|blurStrength|background.*blur|live.effects.background.enabled|applyExternalEffect|applyNativeEffect' decompiled/sources > report/camera-api.txt || true
-          grep -RInE 'class .*Banuba|interface .*Banuba|fun .*Blur|setBlurEnabled|applyExternalEffect|applyNativeEffect' decompiled/sources > report/integration.txt || true
-          echo "=== FILES ==="
-          cat report/files.txt
-          echo "=== CAMERA API MATCHES ==="
-          head -n 500 report/camera-api.txt
-          echo "=== INTEGRATION MATCHES ==="
-          head -n 500 report/integration.txt
-      - uses: actions/upload-artifact@v4
+          echo "=== CAMERA / EFFECT STRINGS (first 1000) ==="
+          head -n 1000 report/camera-api.txt
+      - name: Upload DEX analysis
+        uses: actions/upload-artifact@v4
         if: always()
         with:
           name: tango-camera-api-report
