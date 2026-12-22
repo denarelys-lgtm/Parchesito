@@ -102,8 +102,11 @@ jobs:
             "me.tango.broadcastersettings.ui.background.view.BackgroundSettingsFragment"
             "me.tango.broadcastersettings.ui.beauty.BeautySettingsFragment"
           )
+          owner_count=0
           while IFS= read -r raw; do
             [ -n "$raw" ] || continue
+            if [ "$owner_count" -ge 12 ]; then break; fi
+            owner_count=$((owner_count + 1))
             name="${raw#L}"
             name="${name%;}"
             name="${name//\\//.}"
@@ -114,7 +117,7 @@ jobs:
             seen[$class_name]=1
             out="report/classes/${class_name//./_}.java"
             echo "=== Decompiling ${class_name} ==="
-            if timeout 90s jadx/bin/jadx --no-res --no-debug-info --threads-count 1 --single-class "$class_name" --single-class-output "$out" tango.apk; then
+            if timeout 45s jadx/bin/jadx --no-res --no-debug-info --threads-count 1 --single-class "$class_name" --single-class-output "$out" tango.apk; then
               echo "JADX_OK: $class_name"
             else
               echo "JADX_WARNING: $class_name" | tee -a report/classes/failed.txt
