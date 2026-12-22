@@ -36,7 +36,7 @@ jobs:
           for f in dex/*.dex; do strings -n 4 "$f"; done | sort -u > report/all-dex-strings.txt
           grep -iE 'Banuba|TangoVideoProcessor|Camera|VideoProcessor|ExternalEffects|blur|bokeh|background|segmentation|beauty|effect' report/all-dex-strings.txt > report/camera-api.txt || true
           for f in dex/*.dex; do
-            if strings -n 4 "$f" | grep -qiE 'BanubaBeauty|BanubaCamera|BanubaEffect|BanubaExternalEffectsFacade|setBlurEnabled|setBlurEffect|live.effects.background.enabled|LiveSessionStreamFilterBeauty|setVideoProcessor|applyExternalEffect|applyNativeEffect'; then
+            if strings -n 4 "$f" | grep -qiE 'BanubaBeauty|BanubaCamera|BanubaEffect|BanubaExternalEffectsFacade|BanubaCameraSdkManager|setBlurEnabled|setBlurEffect|live.effects.background.enabled|LiveSessionStreamFilterBeauty'; then
               echo "$f" >> report/target-dex.txt
             fi
           done
