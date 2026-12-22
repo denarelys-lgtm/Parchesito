@@ -13,14 +13,14 @@ import java.time.LocalDate;
 public class Hook implements IXposedHookLoadPackage {
   private final Handler handler = new Handler(Looper.getMainLooper());
   private WeakReference<Activity> current = new WeakReference<>(null);
-  private SharedPreferences prefs;
+  private volatile SharedPreferences prefs;
   private long last, snoozeUntil;
   private boolean allowBuy, limitShown;
 
   private final Runnable tick = new Runnable() {
     public void run() {
       Activity a = current.get();
-      if (a == null) return;
+      if (a == null || prefs == null) return;
       count();
       int limit = prefs.getInt("limit", 60);
       if (limit > 0 && used() >= limit * 60000L && System.currentTimeMillis() > snoozeUntil) limitDialog(a);
@@ -30,6 +30,36 @@ public class Hook implements IXposedHookLoadPackage {
 
   public void handleLoadPackage(LoadPackageParam p) {
     if (!"com.sgiggle.production".equals(p.packageName)) return;
+
+    // Carga las preferencias antes de que Tango consulte sus banderas de funciones.
+    XposedHelpers.findAndHookMethod(Application.class, "attach", Context.class, new XC_MethodHook() {
+      protected void afterHookedMethod(MethodHookParam m) {
+        Context base = (Context) m.args[0];
+        prefs = base.getSharedPreferences("modo_enfoque", Context.MODE_PRIVATE);
+      }
+    });
+
+    // Activa funciones existentes de Tango; no crea efectos de cámara ficticios.
+    try {
+      XposedHelpers.findAndHookMethod("com.sgiggle.app.config.ConfigValuesProvider",
+          p.classLoader, "getBooleanSnapshot", String.class, boolean.class, new XC_MethodHook() {
+        protected void afterHookedMethod(MethodHookParam m) {
+          SharedPreferences sp = prefs;
+          if (sp == null) return;
+          String key = (String) m.args[0];
+          if (sp.getBoolean("backgrounds", false)
+              && ("live.effects.background.enabled".equals(key)
+                  || "live.effects.background.categories.enabled".equals(key))) {
+            m.setResult(true);
+          } else if (sp.getBoolean("skin", false)
+              && "live.effects.banuba.perf.faceskin.enabled".equals(key)) {
+            m.setResult(true);
+          }
+        }
+      });
+    } catch (Throwable t) {
+      XposedBridge.log("Modo enfoque: no se pudo enganchar ConfigValuesProvider: " + t);
+    }
 
     XposedHelpers.findAndHookMethod(Activity.class, "onResume", new XC_MethodHook() {
       protected void afterHookedMethod(MethodHookParam m) {
@@ -46,7 +76,7 @@ public class Hook implements IXposedHookLoadPackage {
 
     XposedHelpers.findAndHookMethod(Activity.class, "onPause", new XC_MethodHook() {
       protected void beforeHookedMethod(MethodHookParam m) {
-        if (current.get() != m.thisObject) return;
+        if (current.get() != m.thisObject || prefs == null) return;
         count();
         handler.removeCallbacks(tick);
         current.clear();
@@ -124,7 +154,9 @@ public class Hook implements IXposedHookLoadPackage {
     String[] items = {
         "Límite diario: " + prefs.getInt("limit", 60) + " min (0 = sin límite)",
         "Confirmar compras: " + (prefs.getBoolean("confirm", true) ? "sí" : "no"),
-        "Pedir 120 Hz: " + (prefs.getBoolean("hz", false) ? "sí" : "no")};
+        "Pedir 120 Hz: " + (prefs.getBoolean("hz", false) ? "sí" : "no"),
+        "Efectos de fondo Tango: " + (prefs.getBoolean("backgrounds", false) ? "sí" : "no"),
+        "Mejora de piel Banuba: " + (prefs.getBoolean("skin", false) ? "sí" : "no")};
     new AlertDialog.Builder(a)
         .setTitle("Modo enfoque. Hoy: " + used() / 60000 + " min")
         .setItems(items, (d, which) -> {
@@ -134,10 +166,20 @@ public class Hook implements IXposedHookLoadPackage {
             for (int k = 0; k < limits.length; k++)
               if (limits[k] == now) next = limits[(k + 1) % limits.length];
             e.putInt("limit", next);
-          } else if (which == 1) e.putBoolean("confirm", !prefs.getBoolean("confirm", true));
-          else e.putBoolean("hz", !prefs.getBoolean("hz", false));
+          } else if (which == 1) {
+            e.putBoolean("confirm", !prefs.getBoolean("confirm", true));
+          } else if (which == 2) {
+            e.putBoolean("hz", !prefs.getBoolean("hz", false));
+          } else if (which == 3) {
+            e.putBoolean("backgrounds", !prefs.getBoolean("backgrounds", false));
+          } else {
+            e.putBoolean("skin", !prefs.getBoolean("skin", false));
+          }
           e.apply();
           refresh(a);
+          if (which >= 3) {
+            Toast.makeText(a, "Cierra y vuelve a abrir Tango para aplicar los efectos.", Toast.LENGTH_LONG).show();
+          }
           panel(a);
         })
         .setPositiveButton("Listo", null)
