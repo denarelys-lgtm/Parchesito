@@ -52,7 +52,13 @@ jobs:
           classes=(
             "xc3" "wo3" "bn3" "v4n" "yz4" "ca00"
             "com.sgiggle.videoio.impl.TangoVideoViewController"
+            "com.sgiggle.videoio.impl.TangoVideoProcessor"
             "com.sgiggle.videoio.VideoViewController"
+            "com.sgiggle.videoio.VideoEffectExternal"
+            "com.sgiggle.videoio.VideoEffectNative"
+            "com.sgiggle.videoio.VideoSource"
+            "com.sgiggle.videoio.VideoRouter"
+            "com.sgiggle.videoio.VideoSink"
           )
           for class_name in "${classes[@]}"; do
             out="report/classes/${class_name//[.\\/]/_}.java"
