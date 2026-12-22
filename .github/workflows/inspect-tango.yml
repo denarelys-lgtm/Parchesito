@@ -35,50 +35,6 @@ jobs:
           unzip -j tango.apk 'classes*.dex' -d dex
           for f in dex/*.dex; do strings -n 4 "$f"; done | sort -u > report/all-dex-strings.txt
           grep -iE 'Banuba|TangoVideoProcessor|Camera|VideoProcessor|ExternalEffects|blur|bokeh|background|segmentation|beauty|effect' report/all-dex-strings.txt > report/camera-api.txt || true
-          for f in dex/*.dex; do
-            if strings -n 4 "$f" | grep -qiE 'BanubaBeauty|BanubaCamera|BanubaEffect|BanubaExternalEffectsFacade|BanubaCameraSdkManager|setBlurEnabled|setBlurEffect|live.effects.background.enabled|LiveSessionStreamFilterBeauty'; then
-              echo "$f" >> report/target-dex.txt
-            fi
-          done
-          echo "DEX files with target API strings:"
-          cat report/target-dex.txt
-          python -m pip install --disable-pip-version-check androguard==4.1.3
-          cat > /tmp/find_api_owners.py <<'PY'
-          import glob, re
-          from androguard.core.dex import DEX
-
-          needles = (
-              "BanubaBeauty(", "BanubaCamera(", "BanubaEffect(",
-              "BanubaFacePrefab(", "BanubaPreviewApply(",
-              "BanubaExternalEffectsFacade", "BanubaCameraSdkManager",
-              "setBlurEnabled", "setBlurEffect", "blurEnabled",
-              "live.effects.background.enabled",
-              "LiveSessionStreamFilterBeauty", "setVideoProcessor",
-              "applyExternalEffect", "applyNativeEffect",
-          )
-          owners = set()
-          with open("report/banuba-method-context.txt", "w", encoding="utf-8") as out:
-              for path in open("report/target-dex.txt", encoding="utf-8").read().splitlines():
-                  dex = DEX(open(path, "rb").read())
-                  for cls in dex.get_classes():
-                      cname = cls.get_name()
-                      for method in cls.get_methods():
-                          code = method.get_code()
-                          if code is None:
-                              continue
-                          for ins in code.get_bc().get_instructions():
-                              rendered = ins.get_output()
-                              if any(n.lower() in rendered.lower() for n in needles):
-                                  owners.add(cname)
-                                  out.write(f"DEX={path}\nCLASS={cname}\nMETHOD={method.get_name()}{method.get_descriptor()}\n")
-                                  out.write(f"INSTRUCTION={ins.get_name()} {rendered}\n\n")
-          with open("report/matched-classes.txt", "w", encoding="utf-8") as out:
-              for name in sorted(owners):
-                  out.write(name + "\n")
-          print(f"Found {len(owners)} classes containing target camera/effect instructions")
-          print(open("report/matched-classes.txt").read())
-          PY
-          python /tmp/find_api_owners.py
           grep -iE 'Banuba|setBlurEnabled|setBlurEffect|blurEnabled|live.effects.background.enabled|setVideoProcessor|applyExternalEffect|applyNativeEffect' report/all-dex-strings.txt > report/dex-identifiers.txt || true
           echo "=== TARGETED IDENTIFIERS ==="
           cat report/dex-identifiers.txt
@@ -94,19 +50,9 @@ jobs:
         run: |
           set -euo pipefail
           classes=(
-            "com.sgiggle.videoio.impl.TangoVideoProcessor"
-            "com.sgiggle.videoio.VideoEffectExternal"
-            "com.sgiggle.videoio.VideoEffectNative"
-            "com.sgiggle.videoio.VideoSource"
+            "xc3" "wo3" "bn3" "v4n" "yz4" "ca00"
             "com.sgiggle.videoio.impl.TangoVideoViewController"
             "com.sgiggle.videoio.VideoViewController"
-            "com.banuba.android.sdk.camera.a"
-            "com.banuba.sdk.veui.ui.widget.BoardView"
-            "ap3" "cn3" "fn3" "im3" "qm3" "xm3"
-            "vtt" "rkj" "s12" "jrk" "mrk" "w2e"
-            "uj1" "p51" "rm3" "s54" "o54"
-            "me.tango.broadcastersettings.ui.background.view.BackgroundSettingsFragment"
-            "me.tango.broadcastersettings.ui.beauty.BeautySettingsFragment"
           )
           for class_name in "${classes[@]}"; do
             out="report/classes/${class_name//[.\\/]/_}.java"
