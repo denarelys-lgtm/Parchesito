@@ -64,8 +64,12 @@ public class Hook implements IXposedHookLoadPackage {
     try {
       XposedHelpers.findAndHookMethod("defpackage.cn3", p.classLoader, "e", new XC_MethodHook() {
         protected void afterHookedMethod(MethodHookParam m) {
-          currentFacade = new WeakReference<>(m.thisObject);
-          applyBlur(m.thisObject);
+          rememberFacade(m.thisObject);
+        }
+      });
+      XposedHelpers.findAndHookMethod("defpackage.cn3", p.classLoader, "start", new XC_MethodHook() {
+        protected void afterHookedMethod(MethodHookParam m) {
+          rememberFacade(m.thisObject);
         }
       });
     } catch (Throwable t) {
@@ -118,11 +122,15 @@ public class Hook implements IXposedHookLoadPackage {
     });
   }
 
+  private void rememberFacade(Object facade) {
+    currentFacade = new WeakReference<>(facade);
+    applyBlur(facade);
+  }
+
   private void applyBlur(Object facade) {
     SharedPreferences sp = prefs;
     if (facade == null || sp == null || !sp.getBoolean("backgrounds", false)) return;
     try {
-      if (XposedHelpers.getObjectField(facade, "k") == null) return;
       Object banubaPlayer = XposedHelpers.getObjectField(facade, "r");
       if (banubaPlayer == null) return;
       Object engine = XposedHelpers.getObjectField(banubaPlayer, "b");
