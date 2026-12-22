@@ -1,6 +1,10 @@
 name: Parche
 
 on:
+  push:
+    paths:
+      - 'app/**'
+      - '.github/workflows/parche.yml'
   workflow_dispatch:
 
 permissions:
