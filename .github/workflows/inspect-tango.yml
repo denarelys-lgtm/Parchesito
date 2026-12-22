@@ -12,7 +12,7 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -24,18 +24,51 @@ jobs:
           set -euo pipefail
           curl -fL --retry 3 --retry-delay 2 "https://github.com/denarelys-lgtm/Parchesito/releases/download/tango-original/tango.apk" -o tango.apk
           echo "39d41efaab11589d7c51636d68bb9f1d0b6bc0ebc8e1ea3bceb1b398ef3e41b6  tango.apk" | sha256sum -c
-      - name: Extract camera and effects identifiers from DEX
+      - name: Extract DEX strings and class ownership for camera APIs
         run: |
           set -euo pipefail
           mkdir -p dex report/classes
           unzip -j tango.apk 'classes*.dex' -d dex
-          for f in dex/*.dex; do
-            strings -n 4 "$f"
-          done | sort -u > report/all-dex-strings.txt
+          for f in dex/*.dex; do strings -n 4 "$f"; done | sort -u > report/all-dex-strings.txt
           grep -iE 'Banuba|TangoVideoProcessor|Camera|VideoProcessor|ExternalEffects|blur|bokeh|background|segmentation|beauty|effect' report/all-dex-strings.txt > report/camera-api.txt || true
-          grep -iE 'BanubaExternalEffectsFacade|TangoVideoProcessor|BanubaCamera|BanubaPlayer|blurStrength|setBlurEnabled|applyExternalEffect|applyNativeEffect|background.*blur' report/all-dex-strings.txt > report/dex-identifiers.txt || true
-          echo "=== MATCH COUNTS ==="
-          wc -l report/all-dex-strings.txt report/camera-api.txt report/dex-identifiers.txt
+          python -m pip install --disable-pip-version-check androguard==4.1.3
+          cat > /tmp/find_api_owners.py <<'PY'
+          import glob, re
+          from androguard.core.dex import DEX
+
+          needles = (
+              "BanubaBeauty(", "BanubaCamera(", "BanubaEffect(",
+              "BanubaFacePrefab(", "BanubaPreviewApply(",
+              "BanubaExternalEffectsFacade", "BanubaCameraSdkManager",
+              "setBlurEnabled", "setBlurEffect", "blurEnabled",
+              "live.effects.background.enabled",
+              "LiveSessionStreamFilterBeauty", "setVideoProcessor",
+              "applyExternalEffect", "applyNativeEffect",
+          )
+          owners = set()
+          with open("report/banuba-method-context.txt", "w", encoding="utf-8") as out:
+              for path in sorted(glob.glob("dex/*.dex")):
+                  dex = DEX(open(path, "rb").read())
+                  for cls in dex.get_classes():
+                      cname = cls.get_name()
+                      for method in cls.get_methods():
+                          code = method.get_code()
+                          if code is None:
+                              continue
+                          for ins in code.get_bc().get_instructions():
+                              rendered = ins.get_output()
+                              if any(n.lower() in rendered.lower() for n in needles):
+                                  owners.add(cname)
+                                  out.write(f"DEX={path}\\nCLASS={cname}\\nMETHOD={method.get_name()}{method.get_descriptor()}\\n")
+                                  out.write(f"INSTRUCTION={ins.get_name()} {rendered}\\n\\n")
+          with open("report/matched-classes.txt", "w", encoding="utf-8") as out:
+              for name in sorted(owners):
+                  out.write(name + "\\n")
+          print(f"Found {len(owners)} classes containing target camera/effect instructions")
+          print(open("report/matched-classes.txt").read())
+          PY
+          python /tmp/find_api_owners.py
+          grep -iE 'Banuba|setBlurEnabled|setBlurEffect|blurEnabled|live.effects.background.enabled|setVideoProcessor|applyExternalEffect|applyNativeEffect' report/all-dex-strings.txt > report/dex-identifiers.txt || true
           echo "=== TARGETED IDENTIFIERS ==="
           cat report/dex-identifiers.txt
       - name: Download JADX
@@ -44,35 +77,42 @@ jobs:
           curl -fL --retry 3 https://github.com/skylot/jadx/releases/download/v1.5.2/jadx-1.5.2.zip -o jadx.zip
           unzip -q jadx.zip -d jadx
           chmod +x jadx/bin/jadx
-      - name: Decompile only camera integration classes
+      - name: Decompile camera integration and discovered owners
         env:
           JAVA_OPTS: -Xms256m -Xmx4g
         run: |
           set -euo pipefail
+          declare -A seen=()
           classes=(
             "com.sgiggle.videoio.impl.TangoVideoProcessor"
             "com.sgiggle.videoio.VideoEffectExternal"
             "com.sgiggle.videoio.VideoEffectNative"
             "com.sgiggle.videoio.VideoSource"
-            "me.tango.masks.beautification.data.banuba.BanubaBeauty"
-            "me.tango.masks.beautification.data.banuba.BanubaCamera"
-            "me.tango.masks.beautification.data.banuba.BanubaEffect"
-            "me.tango.masks.beautification.data.banuba.BanubaFacePrefab"
-            "me.tango.masks.beautification.data.banuba.BanubaPreviewApply"
             "me.tango.broadcastersettings.ui.background.view.BackgroundSettingsFragment"
             "me.tango.broadcastersettings.ui.beauty.BeautySettingsFragment"
           )
+          while IFS= read -r raw; do
+            [ -n "$raw" ] || continue
+            name="${raw#L}"
+            name="${name%;}"
+            name="${name//\\//.}"
+            classes+=("$name")
+          done < report/matched-classes.txt
           for class_name in "${classes[@]}"; do
+            [ -z "${seen[$class_name]+x}" ] || continue
+            seen[$class_name]=1
             out="report/classes/${class_name//./_}.java"
             echo "=== Decompiling ${class_name} ==="
-            timeout 90s jadx/bin/jadx --no-res --no-debug-info --threads-count 1 --single-class "${class_name}" --single-class-output "$out" tango.apk || echo "FAILED: ${class_name}" | tee -a report/classes/failed.txt
-            if [ -s "$out" ]; then
-              echo "SAVED: $out"
+            if timeout 90s jadx/bin/jadx --no-res --no-debug-info --threads-count 1 --single-class "$class_name" --single-class-output "$out" tango.apk; then
+              echo "JADX_OK: $class_name"
+            else
+              echo "JADX_WARNING: $class_name" | tee -a report/classes/failed.txt
             fi
+            if [ -s "$out" ]; then echo "SAVED: $out"; fi
           done
           grep -RInE 'blur|background|segmentation|effect|processor|Banuba|beauty|camera|setVideoProcessor|FrameProcessor' report/classes > report/class-matches.txt || true
           echo "=== CLASS MATCHES ==="
-          head -n 1200 report/class-matches.txt
+          head -n 1600 report/class-matches.txt
       - name: Upload camera analysis
         uses: actions/upload-artifact@v4
         if: always()
