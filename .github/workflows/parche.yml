@@ -36,6 +36,7 @@ jobs:
       - name: Descargar LSPatch y APK
         env:
           APK_URL: ${{ secrets.APK_URL }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ -z "${APK_URL}" ]; then
