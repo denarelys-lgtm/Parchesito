@@ -59,11 +59,11 @@ jobs:
                               rendered = ins.get_output()
                               if any(n.lower() in rendered.lower() for n in needles):
                                   owners.add(cname)
-                                  out.write(f"DEX={path}\\nCLASS={cname}\\nMETHOD={method.get_name()}{method.get_descriptor()}\\n")
-                                  out.write(f"INSTRUCTION={ins.get_name()} {rendered}\\n\\n")
+                                  out.write(f"DEX={path}\nCLASS={cname}\nMETHOD={method.get_name()}{method.get_descriptor()}\n")
+                                  out.write(f"INSTRUCTION={ins.get_name()} {rendered}\n\n")
           with open("report/matched-classes.txt", "w", encoding="utf-8") as out:
               for name in sorted(owners):
-                  out.write(name + "\\n")
+                  out.write(name + "\n")
           print(f"Found {len(owners)} classes containing target camera/effect instructions")
           print(open("report/matched-classes.txt").read())
           PY
