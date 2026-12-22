@@ -12,9 +12,13 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
       - name: Download original Tango APK
         run: |
           set -euo pipefail
@@ -23,7 +27,7 @@ jobs:
       - name: Extract camera and effects identifiers from DEX
         run: |
           set -euo pipefail
-          mkdir -p dex report
+          mkdir -p dex report/classes
           unzip -j tango.apk 'classes*.dex' -d dex
           for f in dex/*.dex; do
             strings -n 4 "$f"
@@ -34,9 +38,42 @@ jobs:
           wc -l report/all-dex-strings.txt report/camera-api.txt report/dex-identifiers.txt
           echo "=== TARGETED IDENTIFIERS ==="
           cat report/dex-identifiers.txt
-          echo "=== CAMERA / EFFECT STRINGS (first 1000) ==="
-          head -n 1000 report/camera-api.txt
-      - name: Upload DEX analysis
+      - name: Download JADX
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://github.com/skylot/jadx/releases/download/v1.5.2/jadx-1.5.2.zip -o jadx.zip
+          unzip -q jadx.zip -d jadx
+          chmod +x jadx/bin/jadx
+      - name: Decompile only camera integration classes
+        env:
+          JAVA_OPTS: -Xms256m -Xmx4g
+        run: |
+          set -euo pipefail
+          classes=(
+            "com.sgiggle.videoio.impl.TangoVideoProcessor"
+            "com.sgiggle.videoio.VideoEffectExternal"
+            "com.sgiggle.videoio.VideoEffectNative"
+            "com.sgiggle.videoio.VideoSource"
+            "me.tango.masks.beautification.data.banuba.BanubaBeauty"
+            "me.tango.masks.beautification.data.banuba.BanubaCamera"
+            "me.tango.masks.beautification.data.banuba.BanubaEffect"
+            "me.tango.masks.beautification.data.banuba.BanubaFacePrefab"
+            "me.tango.masks.beautification.data.banuba.BanubaPreviewApply"
+            "me.tango.broadcastersettings.ui.background.view.BackgroundSettingsFragment"
+            "me.tango.broadcastersettings.ui.beauty.BeautySettingsFragment"
+          )
+          for class_name in "${classes[@]}"; do
+            out="report/classes/${class_name//./_}.java"
+            echo "=== Decompiling ${class_name} ==="
+            timeout 90s jadx/bin/jadx --no-res --no-debug-info --threads-count 1 --single-class "${class_name}" --single-class-output "$out" tango.apk || echo "FAILED: ${class_name}" | tee -a report/classes/failed.txt
+            if [ -s "$out" ]; then
+              echo "SAVED: $out"
+            fi
+          done
+          grep -RInE 'blur|background|segmentation|effect|processor|Banuba|beauty|camera|setVideoProcessor|FrameProcessor' report/classes > report/class-matches.txt || true
+          echo "=== CLASS MATCHES ==="
+          head -n 1200 report/class-matches.txt
+      - name: Upload camera analysis
         uses: actions/upload-artifact@v4
         if: always()
         with:
