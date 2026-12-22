@@ -13,6 +13,7 @@ import java.time.LocalDate;
 public class Hook implements IXposedHookLoadPackage {
   private final Handler handler = new Handler(Looper.getMainLooper());
   private WeakReference<Activity> current = new WeakReference<>(null);
+  private WeakReference<Object> currentFacade = new WeakReference<>(null);
   private volatile SharedPreferences prefs;
   private long last, snoozeUntil;
   private boolean allowBuy, limitShown;
@@ -31,7 +32,6 @@ public class Hook implements IXposedHookLoadPackage {
   public void handleLoadPackage(LoadPackageParam p) {
     if (!"com.sgiggle.production".equals(p.packageName)) return;
 
-    // Carga las preferencias antes de que Tango consulte sus banderas de funciones.
     XposedHelpers.findAndHookMethod(Application.class, "attach", Context.class, new XC_MethodHook() {
       protected void afterHookedMethod(MethodHookParam m) {
         Context base = (Context) m.args[0];
@@ -39,7 +39,6 @@ public class Hook implements IXposedHookLoadPackage {
       }
     });
 
-    // Activa funciones existentes de Tango; no crea efectos de cámara ficticios.
     try {
       XposedHelpers.findAndHookMethod("com.sgiggle.app.config.ConfigValuesProvider",
           p.classLoader, "getBooleanSnapshot", String.class, boolean.class, new XC_MethodHook() {
@@ -59,6 +58,18 @@ public class Hook implements IXposedHookLoadPackage {
       });
     } catch (Throwable t) {
       XposedBridge.log("Modo enfoque: no se pudo enganchar ConfigValuesProvider: " + t);
+    }
+
+    // Banuba expone Background.blur(radius) en el efecto activo.
+    try {
+      XposedHelpers.findAndHookMethod("defpackage.cn3", p.classLoader, "e", new XC_MethodHook() {
+        protected void afterHookedMethod(MethodHookParam m) {
+          currentFacade = new WeakReference<>(m.thisObject);
+          applyBlur(m.thisObject);
+        }
+      });
+    } catch (Throwable t) {
+      XposedBridge.log("Modo enfoque: no se pudo enganchar BanubaExternalEffectsFacade: " + t);
     }
 
     XposedHelpers.findAndHookMethod(Activity.class, "onResume", new XC_MethodHook() {
@@ -83,7 +94,6 @@ public class Hook implements IXposedHookLoadPackage {
       }
     });
 
-    // Pausa antes de abrir la compra de Google Play
     XposedHelpers.findAndHookMethod(Activity.class, "startActivityForResult",
         Intent.class, int.class, Bundle.class, new XC_MethodHook() {
       protected void beforeHookedMethod(MethodHookParam m) {
@@ -106,6 +116,51 @@ public class Hook implements IXposedHookLoadPackage {
             }).show();
       }
     });
+  }
+
+  private void applyBlur(Object facade) {
+    SharedPreferences sp = prefs;
+    if (facade == null || sp == null || !sp.getBoolean("backgrounds", false)) return;
+    try {
+      if (XposedHelpers.getObjectField(facade, "k") == null) return;
+      Object banubaPlayer = XposedHelpers.getObjectField(facade, "r");
+      if (banubaPlayer == null) return;
+      Object engine = XposedHelpers.getObjectField(banubaPlayer, "b");
+      if (engine == null) return;
+      Object effect = XposedHelpers.getObjectField(engine, "c");
+      if (effect == null) return;
+      float radius = sp.getBoolean("blurEnabled", false)
+          ? Math.max(0, Math.min(100, sp.getInt("blur", 50))) / 100.0f : 0.0f;
+      String script = "Background = require('bnb_js/background'); Background.blur(" + radius + ");";
+      XposedHelpers.callMethod(effect, "evalJs", script, null);
+    } catch (Throwable t) {
+      XposedBridge.log("Modo enfoque: error aplicando desenfoque Banuba: " + t);
+    }
+  }
+
+  private void blurDialog(Activity a) {
+    int currentValue = prefs.getInt("blur", 50);
+    SeekBar seek = new SeekBar(a);
+    seek.setMax(100);
+    seek.setProgress(currentValue);
+    new AlertDialog.Builder(a)
+        .setTitle("Desenfoque de fondo")
+        .setMessage("Intensidad: 0 = apagado, 100 = máximo.")
+        .setView(seek)
+        .setPositiveButton("Aplicar", (d, w) -> {
+          prefs.edit().putBoolean("backgrounds", true)
+              .putBoolean("blurEnabled", true)
+              .putInt("blur", seek.getProgress()).apply();
+          applyBlur(currentFacade.get());
+          Toast.makeText(a, "Desenfoque guardado. Selecciona un fondo en Tango si aún no hay uno activo.", Toast.LENGTH_LONG).show();
+        })
+        .setNeutralButton("Desactivar", (d, w) -> {
+          prefs.edit().putBoolean("blurEnabled", false).apply();
+          applyBlur(currentFacade.get());
+          Toast.makeText(a, "Desenfoque desactivado.", Toast.LENGTH_SHORT).show();
+        })
+        .setNegativeButton("Cancelar", null)
+        .show();
   }
 
   private String today() { return "used_" + LocalDate.now(); }
@@ -151,15 +206,22 @@ public class Hook implements IXposedHookLoadPackage {
 
   private void panel(Activity a) {
     int[] limits = {0, 30, 60, 120};
+    String blurLabel = prefs.getBoolean("blurEnabled", false)
+        ? prefs.getInt("blur", 50) + "%" : "apagado";
     String[] items = {
         "Límite diario: " + prefs.getInt("limit", 60) + " min (0 = sin límite)",
         "Confirmar compras: " + (prefs.getBoolean("confirm", true) ? "sí" : "no"),
         "Pedir 120 Hz: " + (prefs.getBoolean("hz", false) ? "sí" : "no"),
         "Efectos de fondo Tango: " + (prefs.getBoolean("backgrounds", false) ? "sí" : "no"),
-        "Mejora de piel Banuba: " + (prefs.getBoolean("skin", false) ? "sí" : "no")};
+        "Mejora de piel Banuba: " + (prefs.getBoolean("skin", false) ? "sí" : "no"),
+        "Desenfoque de fondo: " + blurLabel};
     new AlertDialog.Builder(a)
         .setTitle("Modo enfoque. Hoy: " + used() / 60000 + " min")
         .setItems(items, (d, which) -> {
+          if (which == 5) {
+            blurDialog(a);
+            return;
+          }
           SharedPreferences.Editor e = prefs.edit();
           if (which == 0) {
             int next = 0, now = prefs.getInt("limit", 60);
@@ -178,7 +240,7 @@ public class Hook implements IXposedHookLoadPackage {
           e.apply();
           refresh(a);
           if (which >= 3) {
-            Toast.makeText(a, "Cierra y vuelve a abrir Tango para aplicar los efectos.", Toast.LENGTH_LONG).show();
+            Toast.makeText(a, "Cierra y vuelve a abrir Tango para aplicar los cambios.", Toast.LENGTH_LONG).show();
           }
           panel(a);
         })
