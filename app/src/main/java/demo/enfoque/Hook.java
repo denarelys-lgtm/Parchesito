@@ -3,6 +3,7 @@ package demo.enfoque;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import android.net.Uri;
 import android.view.*;
 import android.widget.*;
 import de.robv.android.xposed.*;
@@ -15,6 +16,10 @@ public class Hook implements IXposedHookLoadPackage {
   private WeakReference<Activity> current = new WeakReference<>(null);
   private WeakReference<Object> currentFacade = new WeakReference<>(null);
   private volatile SharedPreferences prefs;
+  private volatile Context appContext;
+  private volatile Object activeManager, originalExternal;
+  private volatile Mp4ExternalEffect mp4Effect;
+  private static final int PICK_MP4 = 48172;
   private long last, snoozeUntil;
   private boolean allowBuy, limitShown;
 
@@ -35,6 +40,7 @@ public class Hook implements IXposedHookLoadPackage {
     XposedHelpers.findAndHookMethod(Application.class, "attach", Context.class, new XC_MethodHook() {
       protected void afterHookedMethod(MethodHookParam m) {
         Context base = (Context) m.args[0];
+        appContext = base.getApplicationContext();
         prefs = base.getSharedPreferences("modo_enfoque", Context.MODE_PRIVATE);
       }
     });
@@ -75,6 +81,24 @@ public class Hook implements IXposedHookLoadPackage {
     } catch (Throwable t) {
       XposedBridge.log("Modo enfoque: no se pudo enganchar BanubaExternalEffectsFacade: " + t);
     }
+
+    try {
+      XposedHelpers.findAndHookMethod("defpackage.s54", p.classLoader, "a", new XC_MethodHook() {
+        protected void afterHookedMethod(MethodHookParam m) { installMp4(m.thisObject, p.classLoader); }
+      });
+    } catch (Throwable t) { XposedBridge.log("Modo enfoque: hook del gestor de efectos: " + t); }
+
+    XposedHelpers.findAndHookMethod(Activity.class, "onActivityResult", int.class, int.class, Intent.class, new XC_MethodHook() {
+      protected void afterHookedMethod(MethodHookParam m) {
+        if (((Integer)m.args[0]) != PICK_MP4 || ((Integer)m.args[1]) != Activity.RESULT_OK) return;
+        Intent data=(Intent)m.args[2];
+        if(data==null || data.getData()==null)return;
+        Uri uri=data.getData();
+        try { ((Activity)m.thisObject).getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch(Throwable ignored) {}
+        prefs.edit().putString("mp4_uri",uri.toString()).putBoolean("mp4_enabled",true).apply();
+        Toast.makeText((Activity)m.thisObject,"Vídeo seleccionado. Entra en la cámara de Tango para activarlo.",Toast.LENGTH_LONG).show();
+      }
+    });
 
     XposedHelpers.findAndHookMethod(Activity.class, "onResume", new XC_MethodHook() {
       protected void afterHookedMethod(MethodHookParam m) {
@@ -212,6 +236,37 @@ public class Hook implements IXposedHookLoadPackage {
     b.setOnClickListener(v -> panel(a));
   }
 
+  private void installMp4(Object manager, ClassLoader cl) {
+    SharedPreferences sp=prefs;
+    if(sp==null || !sp.getBoolean("mp4_enabled",false))return;
+    String raw=sp.getString("mp4_uri",null);
+    if(raw==null)return;
+    try {
+      Object q=XposedHelpers.getObjectField(manager,"q");
+      Object controller=XposedHelpers.getObjectField(q,"c");
+      Object original=XposedHelpers.getObjectField(q,"f");
+      if(controller==null || original==null)return;
+      if(activeManager!=manager || originalExternal==null) { activeManager=manager; originalExternal=original; }
+      if(mp4Effect!=null)return;
+      Mp4ExternalEffect effect=new Mp4ExternalEffect(appContext,Uri.parse(raw),cl);
+      Object proxy=effect.proxy();
+      Object accepted=XposedHelpers.callMethod(controller,"applyExternalEffect",proxy);
+      mp4Effect=effect;
+      XposedBridge.log("Modo enfoque: MP4 externo instalado; resultado="+accepted);
+    } catch(Throwable t) { XposedBridge.log("Modo enfoque: fallo instalando MP4 externo: "+t); }
+  }
+
+  private void restoreCamera() {
+    try {
+      Object manager=activeManager;
+      if(manager==null || originalExternal==null)return;
+      Object q=XposedHelpers.getObjectField(manager,"q");
+      Object controller=XposedHelpers.getObjectField(q,"c");
+      XposedHelpers.callMethod(controller,"applyExternalEffect",originalExternal);
+      mp4Effect=null; activeManager=null; originalExternal=null;
+    } catch(Throwable t) { XposedBridge.log("Modo enfoque: fallo restaurando cámara: "+t); }
+  }
+
   private void panel(Activity a) {
     int[] limits = {0, 30, 60, 120};
     String blurLabel = prefs.getBoolean("blurEnabled", false)
@@ -222,12 +277,26 @@ public class Hook implements IXposedHookLoadPackage {
         "Pedir 120 Hz: " + (prefs.getBoolean("hz", false) ? "sí" : "no"),
         "Efectos de fondo Tango: " + (prefs.getBoolean("backgrounds", false) ? "sí" : "no"),
         "Mejora de piel Banuba: " + (prefs.getBoolean("skin", false) ? "sí" : "no"),
-        "Desenfoque de fondo: " + blurLabel};
+        "Desenfoque de fondo: " + blurLabel,
+        "Seleccionar vídeo MP4 para el directo",
+        "Volver a cámara real"};
     new AlertDialog.Builder(a)
         .setTitle("Modo enfoque. Hoy: " + used() / 60000 + " min")
         .setItems(items, (d, which) -> {
-          if (which == 5) {
-            blurDialog(a);
+          if (which == 5) { blurDialog(a); return; }
+          if (which == 6) {
+            Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType("video/*");
+            pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            a.startActivityForResult(pick,PICK_MP4);
+            return;
+          }
+          if (which == 7) {
+            restoreCamera();
+            prefs.edit().putBoolean("mp4_enabled",false).apply();
+            Toast.makeText(a,"Se solicitó restaurar la cámara original.",Toast.LENGTH_SHORT).show();
+            panel(a);
             return;
           }
           SharedPreferences.Editor e = prefs.edit();
