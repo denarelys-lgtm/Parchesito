@@ -16,7 +16,7 @@ concurrency:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -31,53 +31,14 @@ jobs:
       - name: Extract DEX strings and class ownership for camera APIs
         run: |
           set -euo pipefail
-          mkdir -p dex report/classes
+          mkdir -p dex report
           unzip -j tango.apk 'classes*.dex' -d dex
           for f in dex/*.dex; do strings -n 4 "$f"; done | sort -u > report/all-dex-strings.txt
           grep -iE 'Banuba|TangoVideoProcessor|Camera|VideoProcessor|ExternalEffects|blur|bokeh|background|segmentation|beauty|effect' report/all-dex-strings.txt > report/camera-api.txt || true
           grep -iE 'Banuba|setBlurEnabled|setBlurEffect|blurEnabled|live.effects.background.enabled|setVideoProcessor|applyExternalEffect|applyNativeEffect' report/all-dex-strings.txt > report/dex-identifiers.txt || true
           echo "=== TARGETED IDENTIFIERS ==="
           cat report/dex-identifiers.txt
-      - name: Download JADX
-        run: |
-          set -euo pipefail
-          curl -fL --retry 3 https://github.com/skylot/jadx/releases/download/v1.5.2/jadx-1.5.2.zip -o jadx.zip
-          unzip -q jadx.zip -d jadx
-          chmod +x jadx/bin/jadx
-      - name: Decompile camera integration and discovered owners
-        env:
-          JAVA_OPTS: -Xms256m -Xmx4g
-        run: |
-          set -euo pipefail
-          classes=(
-            "xc3" "wo3" "bn3" "v4n" "yz4" "ca00"
-            "com.sgiggle.videoio.impl.TangoVideoViewController"
-            "com.sgiggle.videoio.impl.TangoVideoProcessor"
-            "com.sgiggle.videoio.VideoViewController"
-            "com.sgiggle.videoio.VideoEffectExternal"
-            "com.sgiggle.videoio.VideoEffectNative"
-            "com.sgiggle.videoio.VideoSource"
-            "com.sgiggle.videoio.VideoRouter"
-            "com.sgiggle.videoio.VideoSink"
-            "com.sgiggle.videoio.proxy.VideoIoFacade"
-            "me.tango.media.srt.media.VideoViewController"
-            "me.tango.media.srt.media.VideoViewControllerImpl"
-            "com.sgiggle.videoio.VideoEffectExternal\$Result"
-          )
-          for class_name in "${classes[@]}"; do
-            out="report/classes/${class_name//[.\\/]/_}.java"
-            echo "=== Decompiling ${class_name} ==="
-            if timeout 45s jadx/bin/jadx --no-res --no-debug-info --threads-count 1 --single-class "$class_name" --single-class-output "$out" tango.apk; then
-              echo "JADX_OK: $class_name"
-            else
-              echo "JADX_WARNING: $class_name" | tee -a report/classes/failed.txt
-            fi
-            if [ -s "$out" ]; then echo "SAVED: $out"; fi
-          done
-          grep -RInE 'blur|background|segmentation|effect|processor|Banuba|beauty|camera|setVideoProcessor|FrameProcessor' report/classes > report/class-matches.txt || true
-          echo "=== CLASS MATCHES ==="
-          head -n 1600 report/class-matches.txt
-      - name: Disassemble DEX to trace camera processor call sites
+      - name: Disassemble DEX and trace external video effect implementation
         run: |
           set -euo pipefail
           curl -fL --retry 3 https://repo1.maven.org/maven2/org/smali/baksmali/2.5.2/baksmali-2.5.2.jar -o baksmali.jar
@@ -86,12 +47,15 @@ jobs:
             name="$(basename "$f" .dex)"
             java -jar baksmali.jar disassemble "$f" -o "report/smali/$name"
           done
-          grep -RIn -B 18 -A 32 -E 'setVideoProcessor|applyExternalEffect|VideoEffectExternal;->render|VideoEffectExternal;->start|VideoEffectExternal;->stop' report/smali > report/smali-call-sites.txt || true
-          echo "=== DEX CALL SITES ==="
-          head -n 2400 report/smali-call-sites.txt
-          grep -RIl 'Lcom/sgiggle/videoio/VideoEffectExternal;' report/smali > report/external-effect-implementors.txt || true
+          grep -RIn -B 16 -A 30 -E 'setVideoProcessor|applyExternalEffect|VideoEffectExternal;->render|VideoEffectExternal;->start|VideoEffectExternal;->stop' report/smali > report/smali-call-sites.txt || true
+          grep -RIl 'Lcom/sgiggle/videoio/VideoEffectExternal;' report/smali > report/external-effect-references.txt || true
+          grep -RIl 'Lcom/sgiggle/videoio/VideoViewController;' report/smali > report/video-controller-references.txt || true
+          echo "=== EXTERNAL EFFECT CALL SITES ==="
+          head -n 3000 report/smali-call-sites.txt
           echo "=== FILES REFERENCING EXTERNAL EFFECT ==="
-          cat report/external-effect-implementors.txt
+          cat report/external-effect-references.txt
+          echo "=== FILES REFERENCING VIDEO CONTROLLER ==="
+          cat report/video-controller-references.txt
       - name: Upload camera analysis
         uses: actions/upload-artifact@v4
         if: always()
