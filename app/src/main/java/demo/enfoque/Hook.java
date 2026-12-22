@@ -96,7 +96,9 @@ public class Hook implements IXposedHookLoadPackage {
         Uri uri=data.getData();
         try { ((Activity)m.thisObject).getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch(Throwable ignored) {}
         prefs.edit().putString("mp4_uri",uri.toString()).putBoolean("mp4_enabled",true).apply();
-        Toast.makeText((Activity)m.thisObject,"Vídeo seleccionado. Entra en la cámara de Tango para activarlo.",Toast.LENGTH_LONG).show();
+        Object manager=activeManager;
+        if(manager!=null) installMp4(manager,manager.getClass().getClassLoader());
+        Toast.makeText((Activity)m.thisObject,"Vídeo seleccionado. Se aplicará al flujo de cámara si Tango mantiene activo el procesador.",Toast.LENGTH_LONG).show();
       }
     });
 
@@ -237,22 +239,24 @@ public class Hook implements IXposedHookLoadPackage {
   }
 
   private void installMp4(Object manager, ClassLoader cl) {
-    SharedPreferences sp=prefs;
-    if(sp==null || !sp.getBoolean("mp4_enabled",false))return;
-    String raw=sp.getString("mp4_uri",null);
-    if(raw==null)return;
+    if(manager==null)return;
     try {
       Object q=XposedHelpers.getObjectField(manager,"q");
       Object controller=XposedHelpers.getObjectField(q,"c");
       Object original=XposedHelpers.getObjectField(q,"f");
       if(controller==null || original==null)return;
-      if(activeManager!=manager || originalExternal==null) { activeManager=manager; originalExternal=original; }
-      if(mp4Effect!=null)return;
-      Mp4ExternalEffect effect=new Mp4ExternalEffect(appContext,Uri.parse(raw),cl);
-      Object proxy=effect.proxy();
-      Object accepted=XposedHelpers.callMethod(controller,"applyExternalEffect",proxy);
-      mp4Effect=effect;
-      XposedBridge.log("Modo enfoque: MP4 externo instalado; resultado="+accepted);
+      boolean changed=activeManager!=manager || originalExternal!=original;
+      if(changed) { activeManager=manager; originalExternal=original; }
+      SharedPreferences sp=prefs;
+      if(sp==null || !sp.getBoolean("mp4_enabled",false))return;
+      String raw=sp.getString("mp4_uri",null);
+      if(raw==null)return;
+      boolean shouldApply=mp4Effect==null || changed;
+      if(mp4Effect==null) mp4Effect=new Mp4ExternalEffect(appContext,Uri.parse(raw),cl);
+      if(shouldApply) {
+        Object accepted=XposedHelpers.callMethod(controller,"applyExternalEffect",mp4Effect.proxy());
+        XposedBridge.log("Modo enfoque: solicitud de MP4 externo; resultado="+accepted);
+      }
     } catch(Throwable t) { XposedBridge.log("Modo enfoque: fallo instalando MP4 externo: "+t); }
   }
 
