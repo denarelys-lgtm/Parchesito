@@ -85,6 +85,7 @@ public final class Mp4ExternalEffect implements InvocationHandler {
 
   private void startGl() {
     try {
+      for(int i=0;i<16;i++) transform[i]=(i%5==0)?1f:0f;
       ensureGl(720,1280);
       MediaMetadataRetriever mmr=new MediaMetadataRetriever();
       try {
@@ -158,7 +159,7 @@ public final class Mp4ExternalEffect implements InvocationHandler {
       GLES20.glUseProgram(program);
       VERTEX_BUFFER.position(0);
       GLES20.glEnableVertexAttribArray(positionHandle);
-      GLES20.glVertexAttribPointer(positionHandle,2,GLES20.GL_FLOAT,false,16,VERTEX_BUFFER);
+      GLES20.glVertexAttribPointer(positionHandle,2,GLES20.GL_FLOAT,false,8,VERTEX_BUFFER);
       FloatBuffer uv=floats(cropCoords());
       GLES20.glEnableVertexAttribArray(texHandle);
       GLES20.glVertexAttribPointer(texHandle,2,GLES20.GL_FLOAT,false,0,uv);
