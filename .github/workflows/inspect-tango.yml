@@ -59,6 +59,10 @@ jobs:
             "com.sgiggle.videoio.VideoSource"
             "com.sgiggle.videoio.VideoRouter"
             "com.sgiggle.videoio.VideoSink"
+            "com.sgiggle.videoio.proxy.VideoIoFacade"
+            "me.tango.media.srt.media.VideoViewController"
+            "me.tango.media.srt.media.VideoViewControllerImpl"
+            "com.sgiggle.videoio.VideoEffectExternal$Result"
           )
           for class_name in "${classes[@]}"; do
             out="report/classes/${class_name//[.\\/]/_}.java"
