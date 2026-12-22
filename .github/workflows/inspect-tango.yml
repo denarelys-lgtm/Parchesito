@@ -16,7 +16,7 @@ concurrency:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -77,6 +77,21 @@ jobs:
           grep -RInE 'blur|background|segmentation|effect|processor|Banuba|beauty|camera|setVideoProcessor|FrameProcessor' report/classes > report/class-matches.txt || true
           echo "=== CLASS MATCHES ==="
           head -n 1600 report/class-matches.txt
+      - name: Disassemble DEX to trace camera processor call sites
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://repo1.maven.org/maven2/org/smali/baksmali/2.5.2/baksmali-2.5.2.jar -o baksmali.jar
+          mkdir -p report/smali
+          for f in dex/*.dex; do
+            name="$(basename "$f" .dex)"
+            java -jar baksmali.jar disassemble "$f" -o "report/smali/$name"
+          done
+          grep -RIn -B 18 -A 32 -E 'setVideoProcessor|applyExternalEffect|VideoEffectExternal;->render|VideoEffectExternal;->start|VideoEffectExternal;->stop' report/smali > report/smali-call-sites.txt || true
+          echo "=== DEX CALL SITES ==="
+          head -n 2400 report/smali-call-sites.txt
+          grep -RIl 'Lcom/sgiggle/videoio/VideoEffectExternal;' report/smali > report/external-effect-implementors.txt || true
+          echo "=== FILES REFERENCING EXTERNAL EFFECT ==="
+          cat report/external-effect-implementors.txt
       - name: Upload camera analysis
         uses: actions/upload-artifact@v4
         if: always()
