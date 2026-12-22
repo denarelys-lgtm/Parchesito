@@ -23,17 +23,28 @@ jobs:
           set -euo pipefail
           curl -fL --retry 3 --retry-delay 2 "https://github.com/denarelys-lgtm/Parchesito/releases/download/tango-original/tango.apk" -o tango.apk
           echo "39d41efaab11589d7c51636d68bb9f1d0b6bc0ebc8e1ea3bceb1b398ef3e41b6  tango.apk" | sha256sum -c
-      - name: Decompile and inspect camera integration
+      - name: Extract DEX identifiers
+        run: |
+          set -euo pipefail
+          mkdir -p dex report
+          unzip -j tango.apk 'classes*.dex' -d dex
+          for f in dex/*.dex; do
+            strings "$f"
+          done | grep -iE 'BanubaExternalEffectsFacade|TangoVideoProcessor|BanubaCamera|BanubaPlayer|blurStrength|setBlurEnabled|applyExternalEffect|applyNativeEffect|background.*blur' | sort -u > report/dex-identifiers.txt || true
+          echo "=== DEX IDENTIFIERS ==="
+          cat report/dex-identifiers.txt
+      - name: Decompile APK with bounded memory
+        env:
+          JAVA_OPTS: -Xms512m -Xmx5g
         run: |
           set -euo pipefail
           curl -fL --retry 3 https://github.com/skylot/jadx/releases/download/v1.5.2/jadx-1.5.2.zip -o jadx.zip
           unzip -q jadx.zip -d jadx
           chmod +x jadx/bin/jadx
-          jadx/bin/jadx --no-res --show-bad-code -d decompiled tango.apk
-          mkdir -p report
+          jadx/bin/jadx --no-res --no-debug-info --threads-count 2 --show-bad-code -d decompiled tango.apk
           grep -RIlE 'BanubaExternalEffectsFacade|TangoVideoProcessor|BanubaCamera|BanubaPlayer' decompiled/sources > report/files.txt || true
           grep -RInE 'BanubaExternalEffectsFacade|TangoVideoProcessor|BanubaCamera|setBlurEnabled|blurStrength|background.*blur|live.effects.background.enabled|applyExternalEffect|applyNativeEffect' decompiled/sources > report/camera-api.txt || true
-          grep -RInE 'class .*Banuba|interface .*Banuba|fun .*Blur|setBlurEnabled|applyExternalEffect|applyNativeEffect' decompiled/sources/com/sgiggle decompiled/sources/me/tango 2>/dev/null > report/integration.txt || true
+          grep -RInE 'class .*Banuba|interface .*Banuba|fun .*Blur|setBlurEnabled|applyExternalEffect|applyNativeEffect' decompiled/sources > report/integration.txt || true
           echo "=== FILES ==="
           cat report/files.txt
           echo "=== CAMERA API MATCHES ==="
@@ -41,6 +52,7 @@ jobs:
           echo "=== INTEGRATION MATCHES ==="
           head -n 500 report/integration.txt
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: tango-camera-api-report
           path: report/
