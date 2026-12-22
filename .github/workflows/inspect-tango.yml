@@ -42,10 +42,27 @@ jobs:
         run: |
           set -euo pipefail
           curl -fL --retry 3 https://repo1.maven.org/maven2/org/smali/baksmali/2.5.2/baksmali-2.5.2.jar -o baksmali.jar
+          cat > baksmali-pom.xml <<'POM'
+          <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+            <modelVersion>4.0.0</modelVersion>
+            <groupId>local.analysis</groupId>
+            <artifactId>baksmali-runner</artifactId>
+            <version>1.0</version>
+            <dependencies>
+              <dependency>
+                <groupId>org.smali</groupId>
+                <artifactId>baksmali</artifactId>
+                <version>2.5.2</version>
+              </dependency>
+            </dependencies>
+          </project>
+          POM
+          mvn -q -f baksmali-pom.xml dependency:build-classpath -Dmdep.outputFile=baksmali-classpath.txt
+          BAKSMALI_CP="baksmali.jar:$(cat baksmali-classpath.txt)"
           mkdir -p report/smali
           for f in dex/*.dex; do
             name="$(basename "$f" .dex)"
-            java -jar baksmali.jar disassemble "$f" -o "report/smali/$name"
+            java -cp "$BAKSMALI_CP" org.jf.baksmali.Main disassemble "$f" -o "report/smali/$name"
           done
           grep -RIn -B 16 -A 30 -E 'setVideoProcessor|applyExternalEffect|VideoEffectExternal;->render|VideoEffectExternal;->start|VideoEffectExternal;->stop' report/smali > report/smali-call-sites.txt || true
           grep -RIl 'Lcom/sgiggle/videoio/VideoEffectExternal;' report/smali > report/external-effect-references.txt || true
