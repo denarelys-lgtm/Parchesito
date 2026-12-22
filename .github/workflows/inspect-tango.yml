@@ -1,0 +1,47 @@
+name: Inspect Tango camera APIs
+
+on:
+  push:
+    paths:
+      - '.github/workflows/inspect-tango.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Download original Tango APK
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --retry-delay 2 "https://github.com/denarelys-lgtm/Parchesito/releases/download/tango-original/tango.apk" -o tango.apk
+          echo "39d41efaab11589d7c51636d68bb9f1d0b6bc0ebc8e1ea3bceb1b398ef3e41b6  tango.apk" | sha256sum -c
+      - name: Decompile and inspect camera integration
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://github.com/skylot/jadx/releases/download/v1.5.2/jadx-1.5.2.zip -o jadx.zip
+          unzip -q jadx.zip -d jadx
+          chmod +x jadx/bin/jadx
+          jadx/bin/jadx --no-res --show-bad-code -d decompiled tango.apk
+          mkdir -p report
+          grep -RIlE 'BanubaExternalEffectsFacade|TangoVideoProcessor|BanubaCamera|BanubaPlayer' decompiled/sources > report/files.txt || true
+          grep -RInE 'BanubaExternalEffectsFacade|TangoVideoProcessor|BanubaCamera|setBlurEnabled|blurStrength|background.*blur|live.effects.background.enabled|applyExternalEffect|applyNativeEffect' decompiled/sources > report/camera-api.txt || true
+          grep -RInE 'class .*Banuba|interface .*Banuba|fun .*Blur|setBlurEnabled|applyExternalEffect|applyNativeEffect' decompiled/sources/com/sgiggle decompiled/sources/me/tango 2>/dev/null > report/integration.txt || true
+          echo "=== FILES ==="
+          cat report/files.txt
+          echo "=== CAMERA API MATCHES ==="
+          head -n 500 report/camera-api.txt
+          echo "=== INTEGRATION MATCHES ==="
+          head -n 500 report/integration.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tango-camera-api-report
+          path: report/
+          retention-days: 7
