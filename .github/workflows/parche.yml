@@ -35,14 +35,10 @@ jobs:
 
       - name: Descargar LSPatch y APK
         env:
-          APK_URL: ${{ secrets.APK_URL }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ -z "${APK_URL}" ]; then
-            echo "::error::Falta configurar el secreto APK_URL en Settings > Secrets and variables > Actions."
-            exit 1
-          fi
+          APK_URL="https://github.com/denarelys-lgtm/Parchesito/releases/download/tango-original/tango.apk"
           curl -fL --retry 3 --retry-delay 2 "${APK_URL}" -o tango.apk
           echo "39d41efaab11589d7c51636d68bb9f1d0b6bc0ebc8e1ea3bceb1b398ef3e41b6  tango.apk" | sha256sum -c
           gh release download v1.0 --repo JingMatrix/LSPatch --pattern '*.jar' --output lspatch.jar
